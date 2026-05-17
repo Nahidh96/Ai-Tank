@@ -224,15 +224,23 @@ async function connectInvestorRoom(
       const audio = track as RemoteAudioTrack;
       entry.audioTrack = audio;
       const el = audio.attach() as HTMLAudioElement;
-      el.style.display = "none";
-      el.muted = entry.audioMuted;
-      el.volume = entry.audioMuted ? 0 : 1;
+      /* Avoid display:none — Chromium often blocks audible playback for hidden media. */
+      el.style.position = "fixed";
+      el.style.left = "0";
+      el.style.top = "0";
+      el.style.width = "1px";
+      el.style.height = "1px";
+      el.style.opacity = "0";
+      el.style.pointerEvents = "none";
+      el.setAttribute("aria-hidden", "true");
       el.autoplay = true;
       el.setAttribute("playsinline", "true");
       document.body.appendChild(el);
       entry.audioEl = el;
-      // Defensive: attempt explicit playback in case autoplay was deferred.
-      void el.play().catch(() => {});
+      syncAudioElementOutput(entry);
+      void room.startAudio()
+        .then(() => syncAudioElementOutput(entry))
+        .catch(() => syncAudioElementOutput(entry));
       if (entry.audioMonitor) entry.audioMonitor.stop();
       entry.audioMonitor = startAudioMonitor(entry, audio.mediaStreamTrack);
     }
@@ -336,36 +344,40 @@ export function subscribePanelAudioActivity(
   };
 }
 
+/** Apply pool mute routing to the detached LiveKit <audio> element. */
+function syncAudioElementOutput(entry: PoolEntry): void {
+  if (!entry.audioEl) return;
+  entry.audioEl.muted = entry.audioMuted;
+  entry.audioEl.volume = entry.audioMuted ? 0 : 1;
+  void entry.audioEl.play().catch(() => {});
+}
+
 /** Mute / unmute Bey audio for a given investor on the client side. */
 export function setPanelAudioMuted(investorId: string, muted: boolean): void {
   const entry = ensureEntry(investorId);
   entry.audioMuted = muted;
-  if (entry.audioEl) {
-    entry.audioEl.muted = muted;
-    entry.audioEl.volume = muted ? 0 : 1;
-    if (!muted) {
-      // Browsers don't always resume audible playback when toggling .muted
-      // from true→false on an element that began life muted. Explicitly
-      // kick it; the call is safely no-op on already-playing elements.
-      void entry.audioEl.play().catch((err) => {
-        console.warn("Panel audio play() rejected:", err);
-      });
-    }
-  }
+  syncAudioElementOutput(entry);
 }
 
 /**
- * Call inside a user-gesture handler (click, keypress) to give every
- * remote audio element a fresh "user-initiated" context. Required for
- * reliable unmute/playback after long async operations (briefing, TTS)
- * that may push us outside the browser's transient activation window.
+ * Call inside a user-gesture handler (click, keypress, tap). LiveKit requires
+ * Room.startAudio() after interaction or remote tracks stay silent even when
+ * video plays; we then re-apply per-investor mute routing.
  */
 export function primePanelAudioPlayback(): void {
-  for (const [, entry] of entries) {
-    if (entry.audioEl) {
-      void entry.audioEl.play().catch(() => {});
+  void (async () => {
+    for (const [, entry] of entries) {
+      const room = entry.room;
+      if (room?.state === "connected") {
+        try {
+          await room.startAudio();
+        } catch {
+          /* autoplay policy — another gesture may be needed */
+        }
+      }
+      syncAudioElementOutput(entry);
     }
-  }
+  })();
 }
 
 /** Publish a live MediaStreamTrack (mic) to the investor's Bey room. */

@@ -864,7 +864,10 @@ export function ImmersiveStage(props: Props) {
     : "";
 
   return (
-    <div className="fixed inset-0 z-[60] flex h-screen w-screen flex-col bg-black">
+    <div
+      className="fixed inset-0 z-[60] flex h-screen w-screen flex-col bg-black"
+      onPointerDownCapture={() => primePanelAudioPlayback()}
+    >
       {/* Backdrop — soft room lighting & vignette so it doesn't read as a video call grid */}
       <div
         aria-hidden
